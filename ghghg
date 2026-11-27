@@ -1,0 +1,1761 @@
+do
+    local Players = PC.Players
+    local LP = PC.LP
+    local UIS = PC.UIS
+    local RS = PC.RS
+    local Stats = PC.Stats
+    local Lighting = PC.Lighting
+    local cfg = PC.cfg
+    local T = PC.T
+    local toast = PC.toast
+
+    local function refreshConfigList()
+        for _, c in ipairs(PC.configList:GetChildren()) do
+            if c:IsA("TextButton") then c:Destroy() end
+        end
+        cfg.activeConfig = ""
+        if not listfiles or not isfolder then return end
+        if not isfolder(PC.CONFIG_DIR) then
+            pcall(function() makefolder(PC.CONFIG_DIR) end)
+        end
+        local ok, files = pcall(function() return listfiles(PC.CONFIG_DIR) end)
+        if not ok or not files then return end
+        for _, path in ipairs(files) do
+            local name = path:match("([^/\\]+)%.txt$")
+            if name then
+                local b = Instance.new("TextButton")
+                b.Parent = PC.configList
+                b.Size = UDim2.new(1, 0, 0, 22)
+                b.BackgroundColor3 = T.panel2
+                b.Text = name
+                b.TextColor3 = T.text
+                b.TextSize = 10
+                b.Font = Enum.Font.Gotham
+                b.BorderSizePixel = 0
+                b.TextXAlignment = Enum.TextXAlignment.Left
+                b.AutoButtonColor = false
+                b.ZIndex = 103
+                Instance.new("UICorner", b).CornerRadius = UDim.new(0, 3)
+                local s = Instance.new("UIStroke", b)
+                s.Color = T.border
+                s.Thickness = 1
+                local pad = Instance.new("UIPadding", b)
+                pad.PaddingLeft = UDim.new(0, 6)
+                b.MouseButton1Click:Connect(function()
+                    cfg.activeConfig = name
+                    for _, other in ipairs(PC.configList:GetChildren()) do
+                        if other:IsA("TextButton") then
+                            other.BackgroundColor3 = T.panel2
+                            other.TextColor3 = T.text
+                        end
+                    end
+                    b.BackgroundColor3 = T.accent
+                    b.TextColor3 = T.bg
+                end)
+            end
+        end
+    end
+    PC.refreshConfigList = refreshConfigList
+
+    local function refreshList()
+        for _, c in ipairs(PC.listBox:GetChildren()) do
+            if c:IsA("TextButton") then c:Destroy() end
+        end
+        PC.refreshPlayers()
+        PC.pCount.Text = tostring(#PC.players)
+        for _, p in ipairs(PC.players) do
+            local b = Instance.new("TextButton")
+            b.Parent = PC.listBox
+            b.Size = UDim2.new(1, 0, 0, 24)
+            b.BackgroundColor3 = T.panel2
+            b.Text = " " .. p.Name
+            b.TextColor3 = T.text
+            b.TextSize = 10
+            b.Font = Enum.Font.Gotham
+            b.BorderSizePixel = 0
+            b.TextXAlignment = Enum.TextXAlignment.Left
+            b.AutoButtonColor = false
+            b.ZIndex = 103
+            Instance.new("UICorner", b).CornerRadius = UDim.new(0, 3)
+            local s = Instance.new("UIStroke", b)
+            s.Color = T.border
+            s.Thickness = 1
+            b.MouseButton1Click:Connect(function()
+                cfg.selected = p
+                cfg.useAll = false
+                PC.btnAll.BackgroundColor3 = T.panel2
+                PC.btnAll.TextColor3 = T.text
+                PC.btnSel.BackgroundColor3 = T.accent
+                PC.btnSel.TextColor3 = T.bg
+                PC.btnSel.Text = p.Name:sub(1, 10)
+            end)
+        end
+    end
+    PC.refreshList = refreshList
+
+    local function updateCombo()
+        if cfg.teleEnabled and cfg.voidEnabled then
+            PC.combStat.Text = string.format("pin %.1fs @ nearest head", cfg.holdTime)
+            PC.combStat.TextColor3 = T.text
+        elseif cfg.teleEnabled then
+            PC.combStat.Text = "teleport only"
+            PC.combStat.TextColor3 = T.faint
+        elseif cfg.voidEnabled then
+            PC.combStat.Text = "void only"
+            PC.combStat.TextColor3 = T.faint
+        else
+            PC.combStat.Text = "both off"
+            PC.combStat.TextColor3 = T.faint
+        end
+    end
+    PC.updateCombo = updateCombo
+
+    local function clearHold()
+        cfg.holding = false
+        cfg.holdTarget = nil
+    end
+    PC.clearHold = clearHold
+
+    local function startCombo()
+        if PC.comboThread then return end
+        PC.comboThread = task.spawn(function()
+            while cfg.teleEnabled and cfg.voidEnabled do
+                local near = PC.nearestPlayer()
+                if near then
+                    cfg.holding = true
+                    cfg.holdTarget = near
+                    if PC.teleportTo(near) then
+                        PC.statTgt.Text = "-> " .. near.Name
+                    end
+                    task.wait(cfg.holdTime)
+                    clearHold()
+                end
+                task.wait(0.5)
+            end
+            clearHold()
+            PC.comboThread = nil
+        end)
+    end
+    PC.startCombo = startCombo
+
+    local function setTele(state)
+        cfg.teleEnabled = state
+        if state then
+            cfg.useAll = true
+            cfg.selected = nil
+            PC.refreshPlayers()
+            PC.playerIndex = 1
+            PC.lastTele = tick()
+            PC.lastCycle = tick()
+            PC.btnEnable.BackgroundColor3 = T.accent
+            PC.btnEnable.TextColor3 = T.bg
+            PC.btnEnable.Text = "DISABLE TELEPORT"
+            PC.statLbl.Text = "ENABLED"
+            PC.statDot.BackgroundColor3 = T.text
+            PC.btnAll.BackgroundColor3 = T.accent
+            PC.btnAll.TextColor3 = T.bg
+            PC.btnSel.BackgroundColor3 = T.panel2
+            PC.btnSel.TextColor3 = T.text
+            PC.btnSel.Text = "SELECT"
+            refreshList()
+            if cfg.voidEnabled then startCombo() end
+        else
+            clearHold()
+            PC.btnEnable.BackgroundColor3 = T.panel2
+            PC.btnEnable.TextColor3 = T.text
+            PC.btnEnable.Text = "ENABLE TELEPORT"
+            PC.statLbl.Text = "DISABLED"
+            PC.statDot.BackgroundColor3 = T.text
+            PC.statTgt.Text = "no target"
+        end
+        updateCombo()
+    end
+    PC.setTele = setTele
+
+    local function applyVoid()
+        local r = PC.getRoot()
+        if not r then return end
+        if cfg.holding and cfg.holdTarget then
+            local tc = cfg.holdTarget.Character
+            local th = tc and tc:FindFirstChild("Head")
+            if th then
+                r.CFrame = CFrame.new(th.Position + Vector3.new(0, 1, 0))
+                r.Velocity = Vector3.new(0, 0, 0)
+                r.RotVelocity = Vector3.new(0, 0, 0)
+                return
+            else
+                clearHold()
+            end
+        end
+        local f = cfg.voidForce
+        if f < 1 then f = 1 end
+        local function rs()
+            local m = PC.rng:NextNumber(f * 0.7, f)
+            if PC.rng:NextInteger(0, 1) == 0 then return -m end
+            return m
+        end
+        r.Velocity = Vector3.new(rs(), PC.rng:NextNumber(f * 0.7, f), rs())
+        r.RotVelocity = Vector3.new(
+            PC.rng:NextNumber(-10000, 10000),
+            PC.rng:NextNumber(-10000, 10000),
+            PC.rng:NextNumber(-10000, 10000)
+        )
+    end
+    PC.applyVoid = applyVoid
+
+    local function setVoid(state)
+        cfg.voidEnabled = state
+        if state then
+            PC.btnVoid.BackgroundColor3 = T.accent
+            PC.btnVoid.TextColor3 = T.bg
+            PC.btnVoid.Text = "DISABLE VOID"
+            PC.vStatus.Text = "ACTIVE"
+            PC.vStatus.TextColor3 = T.text
+            PC.voidThread = task.spawn(function()
+                while cfg.voidEnabled do
+                    applyVoid()
+                    task.wait(cfg.voidInterval)
+                end
+            end)
+            if cfg.teleEnabled then startCombo() end
+        else
+            clearHold()
+            PC.btnVoid.BackgroundColor3 = T.panel2
+            PC.btnVoid.TextColor3 = T.text
+            PC.btnVoid.Text = "ENABLE VOID"
+            PC.vStatus.Text = "IDLE"
+            PC.vStatus.TextColor3 = T.faint
+            PC.voidThread = nil
+        end
+        updateCombo()
+    end
+    PC.setVoid = setVoid
+
+    local function isMelee(tool)
+        local name = string.lower(tool.Name)
+        for _, kw in ipairs(PC.meleeKeywords) do
+            if string.find(name, kw, 1, true) then return true end
+        end
+        return false
+    end
+    PC.isMelee = isMelee
+
+    local function findMelee()
+        local char = LP.Character
+        if not char then return nil end
+        for _, c in ipairs(char:GetChildren()) do
+            if c:IsA("Tool") and isMelee(c) then return c, true end
+        end
+        local bp = LP:FindFirstChildOfClass("Backpack")
+        if bp then
+            for _, c in ipairs(bp:GetChildren()) do
+                if c:IsA("Tool") and isMelee(c) then return c, false end
+            end
+        end
+        return nil
+    end
+    PC.findMelee = findMelee
+
+    local function startAutoMelee()
+        if PC.autoMeleeThread then return end
+        PC.autoMeleeThread = task.spawn(function()
+            while cfg.autoMelee do
+                local tool, equipped = findMelee()
+                if tool then
+                    local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
+                    if hum and not equipped then
+                        pcall(function() hum:EquipTool(tool) end)
+                    end
+                end
+                task.wait(0.3)
+            end
+            PC.autoMeleeThread = nil
+        end)
+    end
+    PC.startAutoMelee = startAutoMelee
+
+    local function stopAutoMelee()
+        cfg.autoMelee = false
+        PC.autoMeleeThread = nil
+    end
+    PC.stopAutoMelee = stopAutoMelee
+
+    local function startRapidFire()
+        if PC.rapidFireThread then return end
+        PC.rapidFireThread = task.spawn(function()
+            while cfg.rapidFire do
+                if PC.mouseDown then
+                    local char = LP.Character
+                    if char then
+                        local tool = char:FindFirstChildOfClass("Tool")
+                        if tool then
+                            pcall(function() tool:Activate() end)
+                        end
+                    end
+                end
+                task.wait(0.02)
+            end
+            PC.rapidFireThread = nil
+        end)
+    end
+    PC.startRapidFire = startRapidFire
+
+    local function setRapidFire(state)
+        cfg.rapidFire = state
+        if state then
+            PC.btnRapidFire.BackgroundColor3 = T.accent
+            PC.btnRapidFire.TextColor3 = T.bg
+            PC.btnRapidFire.Text = "RAPID FIRE: ON"
+            startRapidFire()
+            toast("Rapid fire ON", T.ok)
+        else
+            PC.btnRapidFire.BackgroundColor3 = T.panel2
+            PC.btnRapidFire.TextColor3 = T.text
+            PC.btnRapidFire.Text = "RAPID FIRE: OFF"
+        end
+    end
+    PC.setRapidFire = setRapidFire
+
+    PC.rapidAttackCooldownProps = {
+        "AttackCooldown", "attackCooldown", "Cooldown", "cooldown",
+        "FireRate", "fireRate", "ReloadTime", "reloadTime",
+        "SwingCooldown", "swingCooldown", "HitCooldown", "hitCooldown",
+        "Debounce", "debounce", "AttackDelay", "attackDelay",
+        "UseDelay", "useDelay", "NextAttack", "nextAttack",
+    }
+
+    local function stripCooldown(inst)
+        if not inst then return end
+        if inst:IsA("ValueBase") then
+            pcall(function()
+                if typeof(inst.Value) == "number" and inst.Value > 0 then
+                    inst.Value = 0
+                end
+            end)
+        end
+        for _, prop in ipairs(PC.rapidAttackCooldownProps) do
+            pcall(function()
+                local v = inst[prop]
+                if typeof(v) == "number" and v > 0 then
+                    inst[prop] = 0
+                end
+            end)
+        end
+    end
+    PC.stripCooldown = stripCooldown
+
+    local function rapidAttackScan(char)
+        if not char then return end
+        for _, d in ipairs(char:GetDescendants()) do
+            stripCooldown(d)
+        end
+        for _, tool in ipairs(char:GetChildren()) do
+            if tool:IsA("Tool") then
+                stripCooldown(tool)
+                for _, d in ipairs(tool:GetDescendants()) do
+                    stripCooldown(d)
+                end
+            end
+        end
+    end
+    PC.rapidAttackScan = rapidAttackScan
+
+    local function hookToolRapidAttack(tool)
+        if not tool:IsA("Tool") then return end
+        stripCooldown(tool)
+        for _, d in ipairs(tool:GetDescendants()) do
+            stripCooldown(d)
+        end
+        if tool:FindFirstChild("Cooldown") and not tool:FindFirstChild("Cooldown").__pcHooked then
+            local cd = tool:FindFirstChild("Cooldown")
+            if cd:IsA("NumberValue") or cd:IsA("IntValue") then
+                cd.__pcHooked = true
+                cd.Changed:Connect(function()
+                    if cfg.rapidAttack and cd.Value > 0 then
+                        cd.Value = 0
+                    end
+                end)
+            end
+        end
+    end
+    PC.hookToolRapidAttack = hookToolRapidAttack
+
+    local function startRapidAttack()
+        if PC.rapidAttackConn then return end
+        PC.rapidAttackConn = RS.Heartbeat:Connect(function()
+            if not cfg.rapidAttack then return end
+            local char = LP.Character
+            if not char then return end
+            rapidAttackScan(char)
+        end)
+        local char = LP.Character
+        if char then
+            for _, t in ipairs(char:GetChildren()) do
+                if t:IsA("Tool") then hookToolRapidAttack(t) end
+            end
+        end
+    end
+    PC.startRapidAttack = startRapidAttack
+
+    local function setRapidAttack(state)
+        cfg.rapidAttack = state
+        if state then
+            PC.btnRapidAttack.BackgroundColor3 = T.accent
+            PC.btnRapidAttack.TextColor3 = T.bg
+            PC.btnRapidAttack.Text = "RAPID ATTACK: ON"
+            startRapidAttack()
+            toast("Rapid attack ON", T.ok)
+        else
+            PC.btnRapidAttack.BackgroundColor3 = T.panel2
+            PC.btnRapidAttack.TextColor3 = T.text
+            PC.btnRapidAttack.Text = "RAPID ATTACK: OFF"
+            if PC.rapidAttackConn then
+                PC.rapidAttackConn:Disconnect()
+                PC.rapidAttackConn = nil
+            end
+        end
+    end
+    PC.setRapidAttack = setRapidAttack
+
+    local function startFly()
+        local char = LP.Character
+        if not char then return end
+        local root = char:FindFirstChild("HumanoidRootPart")
+        if not root then return end
+        if PC.flyBV then PC.flyBV:Destroy() end
+        if PC.flyBG then PC.flyBG:Destroy() end
+        PC.flyBV = Instance.new("BodyVelocity")
+        PC.flyBV.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+        PC.flyBV.Velocity = Vector3.zero
+        PC.flyBV.Parent = root
+        PC.flyBG = Instance.new("BodyGyro")
+        PC.flyBG.MaxTorque = Vector3.new(math.huge, math.huge, math.huge)
+        PC.flyBG.P = 9e4
+        PC.flyBG.CFrame = root.CFrame
+        PC.flyBG.Parent = root
+        if PC.flyConn then PC.flyConn:Disconnect() end
+        PC.flyConn = RS.RenderStepped:Connect(function()
+            if not cfg.flyEnabled then return end
+            local c = LP.Character
+            local r = c and c:FindFirstChild("HumanoidRootPart")
+            if not r or not PC.flyBV or not PC.flyBG then return end
+            local cam = workspace.CurrentCamera
+            local dir = Vector3.zero
+            if UIS:IsKeyDown(Enum.KeyCode.W) then dir += cam.CFrame.LookVector end
+            if UIS:IsKeyDown(Enum.KeyCode.S) then dir -= cam.CFrame.LookVector end
+            if UIS:IsKeyDown(Enum.KeyCode.A) then dir -= cam.CFrame.RightVector end
+            if UIS:IsKeyDown(Enum.KeyCode.D) then dir += cam.CFrame.RightVector end
+            if UIS:IsKeyDown(Enum.KeyCode.Space) then dir += Vector3.new(0, 1, 0) end
+            if UIS:IsKeyDown(Enum.KeyCode.LeftControl) then dir -= Vector3.new(0, 1, 0) end
+            if dir.Magnitude > 0 then
+                PC.flyBV.Velocity = dir.Unit * cfg.flySpeed
+            else
+                PC.flyBV.Velocity = Vector3.zero
+            end
+            PC.flyBG.CFrame = cam.CFrame
+        end)
+    end
+    PC.startFly = startFly
+
+    local function stopFly()
+        if PC.flyConn then PC.flyConn:Disconnect() PC.flyConn = nil end
+        if PC.flyBV then PC.flyBV:Destroy() PC.flyBV = nil end
+        if PC.flyBG then PC.flyBG:Destroy() PC.flyBG = nil end
+    end
+    PC.stopFly = stopFly
+
+    local function setFly(state)
+        cfg.flyEnabled = state
+        if state then
+            PC.btnFly.BackgroundColor3 = T.accent
+            PC.btnFly.TextColor3 = T.bg
+            PC.btnFly.Text = "FLY: ON"
+            startFly()
+            toast("Fly ON", T.ok)
+        else
+            PC.btnFly.BackgroundColor3 = T.panel2
+            PC.btnFly.TextColor3 = T.text
+            PC.btnFly.Text = "FLY: OFF"
+            stopFly()
+        end
+    end
+    PC.setFly = setFly
+
+    local function startAntiAim()
+        if PC.antiAimConn then return end
+        PC.antiAimConn = RS.PreSimulation:Connect(function()
+            if not cfg.antiAim then return end
+            local char = LP.Character
+            local root = char and char:FindFirstChild("HumanoidRootPart")
+            if not root then return end
+            if not PC.antiAimOrigin then
+                PC.antiAimOrigin = root.CFrame
+            end
+            root.CFrame = CFrame.new(PC.antiAimOrigin.Position - Vector3.new(0, cfg.antiAimDepth, 0))
+            root.AssemblyLinearVelocity = Vector3.zero
+            root.AssemblyAngularVelocity = Vector3.zero
+            local cam = workspace.CurrentCamera
+            cam.CFrame = CFrame.new(PC.antiAimOrigin.Position + Vector3.new(0, 2, 8), PC.antiAimOrigin.Position)
+            local hum = char:FindFirstChildOfClass("Humanoid")
+            if hum then hum.AutoRotate = false end
+        end)
+    end
+    PC.startAntiAim = startAntiAim
+
+    local function stopAntiAim()
+        if PC.antiAimConn then PC.antiAimConn:Disconnect() PC.antiAimConn = nil end
+        PC.antiAimOrigin = nil
+        local char = LP.Character
+        if char then
+            local hum = char:FindFirstChildOfClass("Humanoid")
+            if hum then hum.AutoRotate = true end
+            workspace.CurrentCamera.CameraSubject = hum
+            workspace.CurrentCamera.CameraType = Enum.CameraType.Custom
+        end
+    end
+    PC.stopAntiAim = stopAntiAim
+
+    local function setAntiAim(state)
+        cfg.antiAim = state
+        if state then
+            PC.btnAntiAim.BackgroundColor3 = T.accent
+            PC.btnAntiAim.TextColor3 = T.bg
+            PC.btnAntiAim.Text = "ANTI-AIM: ON"
+            startAntiAim()
+            toast("Anti-aim ON", T.ok)
+        else
+            PC.btnAntiAim.BackgroundColor3 = T.panel2
+            PC.btnAntiAim.TextColor3 = T.text
+            PC.btnAntiAim.Text = "ANTI-AIM: OFF"
+            stopAntiAim()
+            toast("Anti-aim OFF", T.warn)
+        end
+    end
+    PC.setAntiAim = setAntiAim
+
+    local function startHover()
+        if PC.hoverConn then return end
+        PC.hoverConn = RS.PreSimulation:Connect(function()
+            if not cfg.hoverEnabled then return end
+            local char = LP.Character
+            local root = char and char:FindFirstChild("HumanoidRootPart")
+            if not root then return end
+            local near = PC.nearestPlayer()
+            if not near then return end
+            local tc = near.Character
+            local th = tc and tc:FindFirstChild("Head")
+            if not th then return end
+            local pos = th.Position + Vector3.new(0, cfg.hoverDistance, 0)
+            root.CFrame = CFrame.new(pos)
+            root.AssemblyLinearVelocity = Vector3.zero
+            root.AssemblyAngularVelocity = Vector3.zero
+        end)
+    end
+    PC.startHover = startHover
+
+    local function stopHover()
+        if PC.hoverConn then PC.hoverConn:Disconnect() PC.hoverConn = nil end
+    end
+    PC.stopHover = stopHover
+
+    local function setHover(state)
+        cfg.hoverEnabled = state
+        if state then
+            PC.btnHover.BackgroundColor3 = T.accent
+            PC.btnHover.TextColor3 = T.bg
+            PC.btnHover.Text = "HOVER: ON"
+            startHover()
+            toast("Hover ON", T.ok)
+        else
+            PC.btnHover.BackgroundColor3 = T.panel2
+            PC.btnHover.TextColor3 = T.text
+            PC.btnHover.Text = "HOVER: OFF"
+            stopHover()
+            toast("Hover OFF", T.warn)
+        end
+    end
+    PC.setHover = setHover
+
+    local function bgPickTarget()
+        local myRoot = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+        local origin = myRoot and myRoot.Position or workspace.CurrentCamera.CFrame.Position
+        local best, bestDist = nil, math.huge
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LP then
+                if not (cfg.bgIgnoreTeam and p.Team == LP.Team) then
+                    local c = p.Character
+                    local hum = c and c:FindFirstChildOfClass("Humanoid")
+                    local hrp = c and c:FindFirstChild("HumanoidRootPart")
+                    if hum and hrp and hum.Health > 0 then
+                        local d = (hrp.Position - origin).Magnitude
+                        if d < bestDist then
+                            bestDist = d
+                            best = hrp
+                        end
+                    end
+                end
+            end
+        end
+        return best
+    end
+    PC.bgPickTarget = bgPickTarget
+
+    local function bgStart()
+        if PC.bgConn then return end
+        PC.bgConn = RS.PreSimulation:Connect(function()
+            if not cfg.bgEnabled then return end
+
+            local char = LP.Character
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            local myRoot = char and char:FindFirstChild("HumanoidRootPart")
+            if not hum or hum.Health <= 0 or not myRoot then
+                PC.bgStatus.Text = "no character"
+                return
+            end
+
+            if not PC.bgLockedTarget or not PC.bgLockedTarget.Parent then
+                PC.bgLockedTarget = bgPickTarget()
+            else
+                local tHum = PC.bgLockedTarget.Parent:FindFirstChildOfClass("Humanoid")
+                if not tHum or tHum.Health <= 0 then
+                    PC.bgLockedTarget = bgPickTarget()
+                end
+            end
+
+            local targetRoot = PC.bgLockedTarget
+            if not targetRoot then
+                PC.bgStatus.Text = "no target"
+                return
+            end
+
+            local look = targetRoot.CFrame.LookVector
+            local pos = targetRoot.Position - (look * cfg.bgOffsetBack) + Vector3.new(0, cfg.bgOffsetUp, 0)
+            myRoot.CFrame = CFrame.new(pos, targetRoot.Position)
+            myRoot.AssemblyLinearVelocity = Vector3.zero
+            myRoot.AssemblyAngularVelocity = Vector3.zero
+
+            if cfg.bgLockCamera then
+                workspace.CurrentCamera.CFrame = CFrame.new(workspace.CurrentCamera.CFrame.Position, targetRoot.Position)
+            end
+
+            PC.bgStatus.Text = "glued: " .. (targetRoot.Parent and targetRoot.Parent.Name or "?")
+        end)
+    end
+    PC.bgStart = bgStart
+
+    local function bgStop()
+        if PC.bgConn then PC.bgConn:Disconnect() PC.bgConn = nil end
+        PC.bgLockedTarget = nil
+        PC.bgStatus.Text = "idle"
+    end
+    PC.bgStop = bgStop
+
+    local function setFullbright(state)
+        cfg.fullbright = state
+        if state then
+            if not PC.savedLighting then
+                PC.savedLighting = {
+                    Ambient = Lighting.Ambient,
+                    OutdoorAmbient = Lighting.OutdoorAmbient,
+                    Brightness = Lighting.Brightness,
+                    GlobalShadows = Lighting.GlobalShadows,
+                    FogEnd = Lighting.FogEnd,
+                }
+            end
+            Lighting.Ambient = Color3.fromRGB(255, 255, 255)
+            Lighting.OutdoorAmbient = Color3.fromRGB(255, 255, 255)
+            Lighting.Brightness = 3
+            Lighting.GlobalShadows = false
+            Lighting.FogEnd = 100000
+            PC.btnFullbright.BackgroundColor3 = T.accent
+            PC.btnFullbright.TextColor3 = T.bg
+            PC.btnFullbright.Text = "FULLBRIGHT: ON"
+        else
+            if PC.savedLighting then
+                Lighting.Ambient = PC.savedLighting.Ambient
+                Lighting.OutdoorAmbient = PC.savedLighting.OutdoorAmbient
+                Lighting.Brightness = PC.savedLighting.Brightness
+                Lighting.GlobalShadows = PC.savedLighting.GlobalShadows
+                Lighting.FogEnd = PC.savedLighting.FogEnd
+                PC.savedLighting = nil
+            end
+            PC.btnFullbright.BackgroundColor3 = T.panel2
+            PC.btnFullbright.TextColor3 = T.text
+            PC.btnFullbright.Text = "FULLBRIGHT: OFF"
+        end
+    end
+    PC.setFullbright = setFullbright
+
+    local function setNoclip(state)
+        cfg.noclip = state
+        if state then
+            PC.btnNoclip.BackgroundColor3 = T.accent
+            PC.btnNoclip.TextColor3 = T.bg
+            PC.btnNoclip.Text = "NOCLIP: ON"
+            if PC.noclipConn then PC.noclipConn:Disconnect() end
+            PC.noclipConn = RS.Stepped:Connect(function()
+                local char = LP.Character
+                if not char then return end
+                for _, part in ipairs(char:GetDescendants()) do
+                    if part:IsA("BasePart") and part.CanCollide then
+                        part.CanCollide = false
+                    end
+                end
+            end)
+        else
+            if PC.noclipConn then
+                PC.noclipConn:Disconnect()
+                PC.noclipConn = nil
+            end
+            local char = LP.Character
+            if char then
+                for _, part in ipairs(char:GetDescendants()) do
+                    if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
+                        part.CanCollide = true
+                    end
+                end
+            end
+            PC.btnNoclip.BackgroundColor3 = T.panel2
+            PC.btnNoclip.TextColor3 = T.text
+            PC.btnNoclip.Text = "NOCLIP: OFF"
+        end
+    end
+    PC.setNoclip = setNoclip
+
+    local function applyHighlight(p)
+        local c = p.Character
+        if not c then return end
+        local ex = PC.highlights[p]
+        if ex and ex.Parent == c then return end
+        if ex then ex:Destroy() end
+        local h = Instance.new("Highlight")
+        h.FillColor = PC.curColor()
+        h.OutlineColor = PC.curColor()
+        h.FillTransparency = 0.6
+        h.OutlineTransparency = 0
+        h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+        h.Adornee = c
+        h.Parent = c
+        PC.highlights[p] = h
+    end
+    PC.applyHighlight = applyHighlight
+
+    local function clearHighlight(p)
+        local h = PC.highlights[p]
+        if h then h:Destroy() PC.highlights[p] = nil end
+    end
+    PC.clearHighlight = clearHighlight
+
+    local function refreshColors()
+        local col = PC.curColor()
+        for _, h in pairs(PC.highlights) do
+            if h and h.Parent then
+                h.FillColor = col
+                h.OutlineColor = col
+            end
+        end
+    end
+    PC.refreshColors = refreshColors
+
+    local function setEsp(state)
+        cfg.espEnabled = state
+        if state then
+            PC.btnEsp.BackgroundColor3 = T.accent
+            PC.btnEsp.TextColor3 = T.bg
+            PC.btnEsp.Text = "HIGHLIGHT ESP: ON"
+            for _, p in ipairs(Players:GetPlayers()) do
+                if p ~= LP then applyHighlight(p) end
+            end
+        else
+            PC.btnEsp.BackgroundColor3 = T.panel2
+            PC.btnEsp.TextColor3 = T.text
+            PC.btnEsp.Text = "HIGHLIGHT ESP: OFF"
+            for p, _ in pairs(PC.highlights) do clearHighlight(p) end
+        end
+    end
+    PC.setEsp = setEsp
+
+    local function applyAura()
+        local c = LP.Character
+        if not c then return end
+        if PC.auraHighlight then PC.auraHighlight:Destroy() end
+        if PC.auraLight then PC.auraLight:Destroy() end
+
+        local col = PC.curAuraColor()
+
+        local h = Instance.new("Highlight")
+        h.FillColor = col
+        h.OutlineColor = col
+        h.FillTransparency = 0.5
+        h.OutlineTransparency = 0
+        h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+        h.Adornee = c
+        h.Parent = c
+        PC.auraHighlight = h
+
+        local root = c:FindFirstChild("HumanoidRootPart")
+        if root then
+            local l = Instance.new("PointLight")
+            l.Color = col
+            l.Range = 18
+            l.Brightness = 3
+            l.Shadows = false
+            l.Parent = root
+            PC.auraLight = l
+        end
+    end
+    PC.applyAura = applyAura
+
+    local function clearAura()
+        if PC.auraHighlight then PC.auraHighlight:Destroy() PC.auraHighlight = nil end
+        if PC.auraLight then PC.auraLight:Destroy() PC.auraLight = nil end
+    end
+    PC.clearAura = clearAura
+
+    local function setAura(state)
+        cfg.auraEnabled = state
+        if state then
+            PC.btnAura.BackgroundColor3 = T.accent
+            PC.btnAura.TextColor3 = T.bg
+            PC.btnAura.Text = "AURA: ON"
+            applyAura()
+        else
+            PC.btnAura.BackgroundColor3 = T.panel2
+            PC.btnAura.TextColor3 = T.text
+            PC.btnAura.Text = "AURA: OFF"
+            clearAura()
+        end
+    end
+    PC.setAura = setAura
+
+    local function getCamNearestPlayer()
+        local character = LP.Character
+        local root = character and character:FindFirstChild("HumanoidRootPart")
+        if not root then return nil end
+        local nearest
+        local nearestDistance = math.huge
+        for _, player in ipairs(Players:GetPlayers()) do
+            if player ~= LP then
+                local tc = player.Character
+                local tr = tc and tc:FindFirstChild("HumanoidRootPart")
+                local th = tc and tc:FindFirstChild("Head")
+                if tr and th then
+                    local d = (root.Position - tr.Position).Magnitude
+                    if d < nearestDistance then
+                        nearestDistance = d
+                        nearest = player
+                    end
+                end
+            end
+        end
+        return nearest
+    end
+    PC.getCamNearestPlayer = getCamNearestPlayer
+
+    local function setCamFollow(state)
+        cfg.cameraFollow = state
+        if state then
+            PC.btnCamFollow.BackgroundColor3 = T.accent
+            PC.btnCamFollow.TextColor3 = T.bg
+            PC.btnCamFollow.Text = "CAMERA FOLLOW: ON"
+            PC.camFollowTarget = getCamNearestPlayer()
+            toast("Camera follow ON", T.ok)
+        else
+            PC.btnCamFollow.BackgroundColor3 = T.panel2
+            PC.btnCamFollow.TextColor3 = T.text
+            PC.btnCamFollow.Text = "CAMERA FOLLOW: OFF"
+            PC.camFollowTarget = nil
+
+            local cam = workspace.CurrentCamera
+            cam.CameraType = Enum.CameraType.Custom
+
+            local character = LP.Character
+            local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+            if humanoid then
+                cam.CameraSubject = humanoid
+                humanoid.AutoRotate = true
+            end
+        end
+    end
+    PC.setCamFollow = setCamFollow
+    PC.btnCamFollow.MouseButton1Click:Connect(function() setCamFollow(not cfg.cameraFollow) end)
+
+    local presets = {
+        { name = "TROLL", holdTime = 0.3, voidForce = 500000, teleDelay = 0.5 },
+        { name = "FIGHT", holdTime = 0.3, voidForce = 2000000, teleDelay = 0.5 },
+        { name = "CHAOS", holdTime = 0.1, voidForce = 8000000, teleDelay = 0.2 },
+    }
+
+    for i, preset in ipairs(presets) do
+        local b = Instance.new("TextButton")
+        b.Parent = PC.presetRow
+        b.Size = UDim2.new(0.32, 0, 1, 0)
+        b.BackgroundColor3 = T.panel2
+        b.Text = preset.name
+        b.TextColor3 = T.text
+        b.TextSize = 10
+        b.Font = Enum.Font.GothamBold
+        b.BorderSizePixel = 0
+        b.AutoButtonColor = false
+        b.ZIndex = 103
+        b.LayoutOrder = i
+        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 3)
+        local s = Instance.new("UIStroke", b)
+        s.Color = T.border
+        s.Thickness = 1
+        b.MouseButton1Click:Connect(function()
+            cfg.holdTime = preset.holdTime
+            cfg.voidForce = preset.voidForce
+            cfg.teleDelay = preset.teleDelay
+            if not cfg.voidEnabled then setVoid(true) end
+            if not cfg.teleEnabled then setTele(true) end
+            toast("Preset: " .. preset.name, T.accent)
+        end)
+    end
+
+    PC.btnEsp.MouseButton1Click:Connect(function() setEsp(not cfg.espEnabled) end)
+
+    PC.btnColor.MouseButton1Click:Connect(function()
+        cfg.espColor = (cfg.espColor % #PC.colors) + 1
+        PC.btnColor.Text = "COLOR: " .. PC.colorNames[cfg.espColor]
+        refreshColors()
+    end)
+
+    PC.btnAura.MouseButton1Click:Connect(function() setAura(not cfg.auraEnabled) end)
+
+    PC.btnAuraColor.MouseButton1Click:Connect(function()
+        cfg.auraColor = (cfg.auraColor % #PC.colors) + 1
+        PC.btnAuraColor.Text = "AURA COLOR: " .. PC.colorNames[cfg.auraColor]
+        if cfg.auraEnabled then
+            local col = PC.curAuraColor()
+            if PC.auraHighlight then
+                PC.auraHighlight.FillColor = col
+                PC.auraHighlight.OutlineColor = col
+            end
+            if PC.auraLight then PC.auraLight.Color = col end
+        end
+    end)
+
+    PC.btnHitSound.MouseButton1Click:Connect(function()
+        cfg.hitSound = not cfg.hitSound
+        if cfg.hitSound then
+            PC.btnHitSound.BackgroundColor3 = T.accent
+            PC.btnHitSound.TextColor3 = T.bg
+            PC.btnHitSound.Text = "HIT SOUND: ON"
+            toast("Hit sound ON", T.ok)
+        else
+            PC.btnHitSound.BackgroundColor3 = T.panel2
+            PC.btnHitSound.TextColor3 = T.text
+            PC.btnHitSound.Text = "HIT SOUND: OFF"
+        end
+    end)
+
+    PC.btnAutoMelee.MouseButton1Click:Connect(function()
+        cfg.autoMelee = not cfg.autoMelee
+        if cfg.autoMelee then
+            PC.btnAutoMelee.BackgroundColor3 = T.accent
+            PC.btnAutoMelee.TextColor3 = T.bg
+            PC.btnAutoMelee.Text = "AUTO MELEE: ON"
+            startAutoMelee()
+            toast("Auto melee ON", T.ok)
+        else
+            PC.btnAutoMelee.BackgroundColor3 = T.panel2
+            PC.btnAutoMelee.TextColor3 = T.text
+            PC.btnAutoMelee.Text = "AUTO MELEE: OFF"
+            stopAutoMelee()
+        end
+    end)
+
+    PC.btnFullbright.MouseButton1Click:Connect(function() setFullbright(not cfg.fullbright) end)
+    PC.btnNoclip.MouseButton1Click:Connect(function() setNoclip(not cfg.noclip) end)
+    PC.btnFly.MouseButton1Click:Connect(function() setFly(not cfg.flyEnabled) end)
+    PC.btnAntiAim.MouseButton1Click:Connect(function() setAntiAim(not cfg.antiAim) end)
+    PC.btnRapidFire.MouseButton1Click:Connect(function() setRapidFire(not cfg.rapidFire) end)
+    PC.btnRapidAttack.MouseButton1Click:Connect(function() setRapidAttack(not cfg.rapidAttack) end)
+    PC.btnHover.MouseButton1Click:Connect(function() setHover(not cfg.hoverEnabled) end)
+
+    PC.btnKillFeed.MouseButton1Click:Connect(function()
+        cfg.killFeed = not cfg.killFeed
+        if cfg.killFeed then
+            PC.btnKillFeed.BackgroundColor3 = T.accent
+            PC.btnKillFeed.TextColor3 = T.bg
+            PC.btnKillFeed.Text = "KILL FEED: ON"
+        else
+            PC.btnKillFeed.BackgroundColor3 = T.panel2
+            PC.btnKillFeed.TextColor3 = T.text
+            PC.btnKillFeed.Text = "KILL FEED: OFF"
+        end
+    end)
+
+    PC.btnCombatTimer.MouseButton1Click:Connect(function()
+        cfg.combatTimer = not cfg.combatTimer
+        PC.combatLabel.Visible = cfg.combatTimer
+        if cfg.combatTimer then
+            PC.btnCombatTimer.BackgroundColor3 = T.accent
+            PC.btnCombatTimer.TextColor3 = T.bg
+            PC.btnCombatTimer.Text = "COMBAT TIMER: ON"
+        else
+            PC.btnCombatTimer.BackgroundColor3 = T.panel2
+            PC.btnCombatTimer.TextColor3 = T.text
+            PC.btnCombatTimer.Text = "COMBAT TIMER: OFF"
+        end
+    end)
+
+    PC.btnSuspicious.MouseButton1Click:Connect(function()
+        cfg.suspicious = not cfg.suspicious
+        if cfg.suspicious then
+            PC.btnSuspicious.BackgroundColor3 = T.accent
+            PC.btnSuspicious.TextColor3 = T.bg
+            PC.btnSuspicious.Text = "THREAT DETECTION: ON"
+        else
+            PC.btnSuspicious.BackgroundColor3 = T.panel2
+            PC.btnSuspicious.TextColor3 = T.text
+            PC.btnSuspicious.Text = "THREAT DETECTION: OFF"
+        end
+    end)
+
+    PC.btnVoidTrack.MouseButton1Click:Connect(function()
+        cfg.voidTrack = not cfg.voidTrack
+        if cfg.voidTrack then
+            PC.btnVoidTrack.BackgroundColor3 = T.accent
+            PC.btnVoidTrack.TextColor3 = T.bg
+            PC.btnVoidTrack.Text = "VOID TRACKER: ON"
+        else
+            PC.btnVoidTrack.BackgroundColor3 = T.panel2
+            PC.btnVoidTrack.TextColor3 = T.text
+            PC.btnVoidTrack.Text = "VOID TRACKER: OFF"
+        end
+    end)
+
+    PC.btnNotifications.MouseButton1Click:Connect(function()
+        cfg.notifications = not cfg.notifications
+        if cfg.notifications then
+            PC.btnNotifications.BackgroundColor3 = T.accent
+            PC.btnNotifications.TextColor3 = T.bg
+            PC.btnNotifications.Text = "NOTIFICATIONS: ON"
+        else
+            PC.btnNotifications.BackgroundColor3 = T.panel2
+            PC.btnNotifications.TextColor3 = T.text
+            PC.btnNotifications.Text = "NOTIFICATIONS: OFF"
+        end
+    end)
+
+    PC.btnFps.MouseButton1Click:Connect(function()
+        cfg.fpsOverlay = not cfg.fpsOverlay
+        PC.fpsFrame.Visible = cfg.fpsOverlay
+        PC.combatLabel.Visible = cfg.fpsOverlay and cfg.combatTimer
+        if cfg.fpsOverlay then
+            PC.btnFps.BackgroundColor3 = T.accent
+            PC.btnFps.TextColor3 = T.bg
+            PC.btnFps.Text = "FPS OVERLAY: ON"
+        else
+            PC.btnFps.BackgroundColor3 = T.panel2
+            PC.btnFps.TextColor3 = T.text
+            PC.btnFps.Text = "FPS OVERLAY: OFF"
+        end
+    end)
+
+    local function serializeConfig()
+        local lines = {}
+        local data = {}
+        for k, v in pairs(cfg) do
+            local t = typeof(v)
+            if t == "boolean" or t == "number" or t == "string" then
+                data[k] = v
+            elseif t == "EnumItem" then
+                data[k] = v.Name
+            end
+        end
+        for k, v in pairs(data) do
+            if type(v) == "boolean" then
+                table.insert(lines, k .. "=" .. (v and "true" or "false"))
+            else
+                table.insert(lines, k .. "=" .. tostring(v))
+            end
+        end
+        return table.concat(lines, "\n")
+    end
+    PC.serializeConfig = serializeConfig
+
+    PC.__lastFullbright = nil
+    PC.__lastNoclip = nil
+    PC.__lastAutoMelee = nil
+    PC.__lastRapidFire = nil
+    PC.__lastRapidAttack = nil
+    PC.__lastAura = nil
+    PC.__lastCamFollow = nil
+    PC.__lastFly = nil
+    PC.__lastAntiAim = nil
+    PC.__lastHover = nil
+    PC.__lastEsp = nil
+
+    local function applyConfigData(str)
+        for line in str:gmatch("[^\n]+") do
+            local k, v = line:match("^([^=]+)=(.+)$")
+            if k and v and cfg[k] ~= nil then
+                local cur = cfg[k]
+                if typeof(cur) == "boolean" then
+                    cfg[k] = (v == "true")
+                elseif typeof(cur) == "number" then
+                    local n = tonumber(v)
+                    if n then cfg[k] = n end
+                elseif typeof(cur) == "string" then
+                    cfg[k] = v
+                elseif typeof(cur) == "EnumItem" then
+                    pcall(function() cfg[k] = Enum.KeyCode[v] end)
+                end
+            end
+        end
+
+        if PC.btnKeyTele then PC.btnKeyTele.Text = "TELE: " .. cfg.teleKey.Name end
+        if PC.btnKeyVoid then PC.btnKeyVoid.Text = "VOID: " .. cfg.voidKey.Name end
+        if PC.btnKeyFly then PC.btnKeyFly.Text = "FLY: " .. cfg.flyKey.Name end
+        if PC.btnAimKey then PC.btnAimKey.Text = "KEY: " .. cfg.aimKey.Name:sub(1, 3) end
+        if PC.btnSilentKey then PC.btnSilentKey.Text = "KEY: " .. (cfg.silentKey and cfg.silentKey.Name:sub(1, 3) or "C") end
+
+        PC.spdFill.Size = UDim2.new((cfg.teleDelay - 0.1) / 1.9, 0, 1, 0)
+        PC.spdVal.Text = string.format("%.1fs", cfg.teleDelay)
+        if PC.antiAimFill then
+            PC.antiAimFill.Size = UDim2.new((cfg.antiAimDepth - 10) / 90, 0, 1, 0)
+            PC.antiAimVal.Text = tostring(math.floor(cfg.antiAimDepth))
+        end
+        if PC.voidForceFill then
+            PC.voidForceFill.Size = UDim2.new((cfg.voidForce - 1000) / 9999000, 0, 1, 0)
+            PC.voidForceVal.Text = tostring(math.floor(cfg.voidForce))
+        end
+        if PC.hoverFill then
+            PC.hoverFill.Size = UDim2.new((cfg.hoverDistance - 1) / 49, 0, 1, 0)
+            PC.hoverVal.Text = tostring(math.floor(cfg.hoverDistance))
+        end
+
+        PC.btnColor.Text = "COLOR: " .. PC.colorNames[cfg.espColor]
+        PC.btnAuraColor.Text = "AURA COLOR: " .. PC.colorNames[cfg.auraColor]
+        PC.refreshColors()
+
+        local function applyToggle(btn, on, onTxt, offTxt)
+            if not btn then return end
+            btn.Text = on and onTxt or offTxt
+            btn.BackgroundColor3 = on and T.accent or T.panel2
+            btn.TextColor3 = on and T.bg or T.text
+        end
+
+        applyToggle(PC.btnChX, cfg.crosshairEnabled, "CROSSHAIR: ON", "CROSSHAIR: OFF")
+        applyToggle(PC.btnChRainbow, cfg.crosshairRainbow, "RAINBOW: ON", "RAINBOW: OFF")
+        applyToggle(PC.btnChTitle, cfg.crosshairTitleOn, "TITLE: ON", "TITLE: OFF")
+        applyToggle(PC.btnChTitleRb, cfg.crosshairTitleRainbow, "TITLE RAINBOW: ON", "TITLE RAINBOW: OFF")
+        applyToggle(PC.btnRain, cfg.rainEnabled, "RAIN (VISUAL + SOUND): ON", "RAIN (VISUAL + SOUND): OFF")
+        applyToggle(PC.btnSilent, cfg.silentAim, "SILENT AIM: ON", "SILENT AIM: OFF")
+        applyToggle(PC.btnSilentTeam, cfg.silentTeamCheck, "TEAM CHECK: ON", "TEAM CHECK: OFF")
+        applyToggle(PC.btnChamBoxes, cfg.chamBoxes, "2D BOXES: ON", "2D BOXES: OFF")
+        applyToggle(PC.btnChamNames, cfg.chamNames, "NAMES: ON", "NAMES: OFF")
+        applyToggle(PC.btnChamTracers, cfg.chamTracers, "TRACERS: ON", "TRACERS: OFF")
+        applyToggle(PC.btnChamHealth, cfg.chamHealth, "HEALTH BARS: ON", "HEALTH BARS: OFF")
+        applyToggle(PC.btnRainbowEsp, cfg.rainbowEsp, "RAINBOW ESP: ON", "RAINBOW ESP: OFF")
+        applyToggle(PC.btnBodyOutline, cfg.bodyOutline, "BODY OUTLINE: ON", "BODY OUTLINE: OFF")
+        applyToggle(PC.btnOrbitalEsp, cfg.orbitalEsp, "ORBIT RINGS: ON", "ORBIT RINGS: OFF")
+        applyToggle(PC.btnRainbowAura, cfg.rainbowAura, "RAINBOW AURA: ON", "RAINBOW AURA: OFF")
+        applyToggle(PC.btnAimEnable, cfg.aimEnabled, "AIMBOT: ON", "AIMBOT: OFF")
+        applyToggle(PC.btnAimVis, cfg.aimVisible, "VISIBLE CHECK: ON", "VISIBLE CHECK: OFF")
+        applyToggle(PC.btnAimTeam, cfg.aimTeamCheck, "TEAM CHECK: ON", "TEAM CHECK: OFF")
+
+        applyToggle(PC.btnHitSound, cfg.hitSound, "HIT SOUND: ON", "HIT SOUND: OFF")
+        applyToggle(PC.btnAutoMelee, cfg.autoMelee, "AUTO MELEE: ON", "AUTO MELEE: OFF")
+        applyToggle(PC.btnRapidFire, cfg.rapidFire, "RAPID FIRE: ON", "RAPID FIRE: OFF")
+        applyToggle(PC.btnRapidAttack, cfg.rapidAttack, "RAPID ATTACK: ON", "RAPID ATTACK: OFF")
+        applyToggle(PC.btnKillFeed, cfg.killFeed, "KILL FEED: ON", "KILL FEED: OFF")
+        applyToggle(PC.btnCombatTimer, cfg.combatTimer, "COMBAT TIMER: ON", "COMBAT TIMER: OFF")
+        applyToggle(PC.btnSuspicious, cfg.suspicious, "THREAT DETECTION: ON", "THREAT DETECTION: OFF")
+        applyToggle(PC.btnVoidTrack, cfg.voidTrack, "VOID TRACKER: ON", "VOID TRACKER: OFF")
+        applyToggle(PC.btnNotifications, cfg.notifications, "NOTIFICATIONS: ON", "NOTIFICATIONS: OFF")
+        applyToggle(PC.btnBg, cfg.bgEnabled, "BACKGLUE: ON", "BACKGLUE: OFF")
+        applyToggle(PC.btnBgCam, cfg.bgLockCamera, "GLUE LOCK CAMERA: ON", "GLUE LOCK CAMERA: OFF")
+        applyToggle(PC.btnBgTeam, cfg.bgIgnoreTeam, "GLUE IGNORE TEAM: ON", "GLUE IGNORE TEAM: OFF")
+        applyToggle(PC.btnFps, cfg.fpsOverlay, "FPS OVERLAY: ON", "FPS OVERLAY: OFF")
+
+        if cfg.soundId and cfg.soundId ~= "" then
+            PC.hitSound.SoundId = "rbxassetid://" .. cfg.soundId
+            PC.soundInput.Text = cfg.soundId
+        else
+            PC.hitSound.SoundId = PC.DEFAULT_SOUND
+            PC.soundInput.Text = ""
+        end
+        PC.fpsFrame.Visible = cfg.fpsOverlay
+        PC.combatLabel.Visible = cfg.fpsOverlay and cfg.combatTimer
+
+        if cfg.fullbright ~= PC.__lastFullbright then setFullbright(cfg.fullbright) PC.__lastFullbright = cfg.fullbright end
+        if cfg.noclip ~= PC.__lastNoclip then setNoclip(cfg.noclip) PC.__lastNoclip = cfg.noclip end
+        if cfg.autoMelee ~= PC.__lastAutoMelee then
+            if cfg.autoMelee then startAutoMelee() else stopAutoMelee() end
+            PC.__lastAutoMelee = cfg.autoMelee
+        end
+        if cfg.rapidFire ~= PC.__lastRapidFire then
+            if cfg.rapidFire then startRapidFire() end
+            PC.__lastRapidFire = cfg.rapidFire
+        end
+        if cfg.rapidAttack ~= PC.__lastRapidAttack then
+            if cfg.rapidAttack then startRapidAttack() else
+                if PC.rapidAttackConn then PC.rapidAttackConn:Disconnect() PC.rapidAttackConn = nil end
+            end
+            PC.__lastRapidAttack = cfg.rapidAttack
+        end
+        if cfg.auraEnabled ~= PC.__lastAura then setAura(cfg.auraEnabled) PC.__lastAura = cfg.auraEnabled end
+        if cfg.cameraFollow ~= PC.__lastCamFollow then setCamFollow(cfg.cameraFollow) PC.__lastCamFollow = cfg.cameraFollow end
+        if cfg.flyEnabled ~= PC.__lastFly then setFly(cfg.flyEnabled) PC.__lastFly = cfg.flyEnabled end
+        if cfg.antiAim ~= PC.__lastAntiAim then setAntiAim(cfg.antiAim) PC.__lastAntiAim = cfg.antiAim end
+        if cfg.hoverEnabled ~= PC.__lastHover then setHover(cfg.hoverEnabled) PC.__lastHover = cfg.hoverEnabled end
+        if cfg.espEnabled ~= PC.__lastEsp then setEsp(cfg.espEnabled) PC.__lastEsp = cfg.espEnabled end
+
+        if cfg.crosshairSpin and PC.chFill then
+            PC.chFill.Size = UDim2.new((cfg.crosshairSpin - 0.1) / 99.9, 0, 1, 0)
+            PC.chVal.Text = string.format("%.1f", cfg.crosshairSpin)
+        end
+        if cfg.crosshairTitle and PC.chBox then
+            PC.chBox.Text = cfg.crosshairTitle
+        end
+        if cfg.silentFov and PC.silentFill then
+            PC.silentFill.Size = UDim2.new((cfg.silentFov - 20) / 480, 0, 1, 0)
+            PC.silentVal.Text = tostring(math.floor(cfg.silentFov))
+        end
+
+        pcall(function()
+            if cfg.rainEnabled and PC.spawnRain then
+                PC.spawnRain()
+                if PC.rainSound then PC.rainSound:Play() end
+            elseif PC.clearRain then
+                PC.clearRain()
+                if PC.rainSound then PC.rainSound:Stop() end
+            end
+        end)
+    end
+    PC.applyConfigData = applyConfigData
+
+    local function flashBtn(btn, temp)
+        local original = btn.Text
+        btn.Text = temp
+        task.wait(1)
+        btn.Text = original
+    end
+
+    PC.btnCfgSave.MouseButton1Click:Connect(function()
+        if not writefile or not isfolder or not makefolder then
+            flashBtn(PC.btnCfgSave, "NO API")
+            return
+        end
+        local name = PC.configInput.Text:gsub("[^%w_%-]", "")
+        if name == "" then
+            flashBtn(PC.btnCfgSave, "NAME IT")
+            return
+        end
+        if not isfolder(PC.CONFIG_DIR) then
+            pcall(function() makefolder(PC.CONFIG_DIR) end)
+        end
+        local ok = pcall(function() writefile(PC.CONFIG_DIR .. "/" .. name .. ".txt", serializeConfig()) end)
+        if ok then
+            flashBtn(PC.btnCfgSave, "SAVED!")
+            toast("Saved: " .. name, T.ok)
+            PC.refreshConfigList()
+        else
+            flashBtn(PC.btnCfgSave, "FAILED")
+        end
+    end)
+
+    PC.btnCfgLoad.MouseButton1Click:Connect(function()
+        if not readfile or not isfile then
+            flashBtn(PC.btnCfgLoad, "NO API")
+            return
+        end
+        if cfg.activeConfig == "" then
+            flashBtn(PC.btnCfgLoad, "PICK ONE")
+            return
+        end
+        local path = PC.CONFIG_DIR .. "/" .. cfg.activeConfig .. ".txt"
+        if not isfile(path) then
+            flashBtn(PC.btnCfgLoad, "NO FILE")
+            return
+        end
+        local ok, data = pcall(function() return readfile(path) end)
+        if ok and data then
+            applyConfigData(data)
+            flashBtn(PC.btnCfgLoad, "LOADED!")
+            toast("Loaded: " .. cfg.activeConfig, T.ok)
+        else
+            flashBtn(PC.btnCfgLoad, "FAILED")
+        end
+    end)
+
+    if PC.btnCfgDelete then
+        PC.btnCfgDelete.MouseButton1Click:Connect(function()
+            if not delfile then
+                flashBtn(PC.btnCfgDelete, "NO API")
+                return
+            end
+            if cfg.activeConfig == "" then
+                flashBtn(PC.btnCfgDelete, "PICK ONE")
+                return
+            end
+            local path = PC.CONFIG_DIR .. "/" .. cfg.activeConfig .. ".txt"
+            if not isfile or not isfile(path) then
+                flashBtn(PC.btnCfgDelete, "NO FILE")
+                return
+            end
+            local ok = pcall(function() delfile(path) end)
+            if ok then
+                flashBtn(PC.btnCfgDelete, "DELETED")
+                toast("Deleted: " .. cfg.activeConfig, T.warn)
+                cfg.activeConfig = ""
+                PC.refreshConfigList()
+            else
+                flashBtn(PC.btnCfgDelete, "FAILED")
+            end
+        end)
+    end
+
+    PC.btnCfgRefresh.MouseButton1Click:Connect(function()
+        PC.refreshConfigList()
+        flashBtn(PC.btnCfgRefresh, "DONE")
+    end)
+
+    PC.btnCfgAuto.MouseButton1Click:Connect(function()
+        cfg.autoLoad = not cfg.autoLoad
+        if cfg.autoLoad then
+            PC.btnCfgAuto.BackgroundColor3 = T.accent
+            PC.btnCfgAuto.TextColor3 = T.bg
+            PC.btnCfgAuto.Text = "AUTO: ON"
+            if writefile then
+                local target = cfg.activeConfig ~= "" and cfg.activeConfig or "none"
+                pcall(function() writefile(PC.AUTOLOAD_MARKER, target) end)
+            end
+            toast("Auto load ON", T.ok)
+        else
+            PC.btnCfgAuto.BackgroundColor3 = T.panel2
+            PC.btnCfgAuto.TextColor3 = T.text
+            PC.btnCfgAuto.Text = "AUTO: OFF"
+            if writefile then
+                pcall(function() writefile(PC.AUTOLOAD_MARKER, "none") end)
+            end
+        end
+    end)
+
+    local function tryAutoLoad()
+        if not readfile or not isfile then return end
+        if not isfile(PC.AUTOLOAD_MARKER) then return end
+        local ok, target = pcall(function() return readfile(PC.AUTOLOAD_MARKER) end)
+        if not ok or not target or target == "" or target == "none" then return end
+        local path = PC.CONFIG_DIR .. "/" .. target .. ".txt"
+        if not isfile(path) then return end
+        local ok2, data = pcall(function() return readfile(path) end)
+        if ok2 and data then
+            applyConfigData(data)
+            cfg.autoLoad = true
+            PC.btnCfgAuto.BackgroundColor3 = T.accent
+            PC.btnCfgAuto.TextColor3 = T.bg
+            PC.btnCfgAuto.Text = "AUTO: ON"
+            toast("Autoloaded: " .. target, T.ok)
+        end
+    end
+
+    task.spawn(function()
+        local t = 0
+        while t < 5 and not PC.btnChX do
+            task.wait(0.25)
+            t = t + 0.25
+        end
+        task.wait(0.5)
+        tryAutoLoad()
+    end)
+    PC.refreshConfigList()
+
+    PC.btnEnable.MouseButton1Click:Connect(function() PC.setTele(not cfg.teleEnabled) end)
+    PC.btnVoid.MouseButton1Click:Connect(function() PC.setVoid(not cfg.voidEnabled) end)
+
+    PC.btnAll.MouseButton1Click:Connect(function()
+        cfg.useAll = true
+        cfg.selected = nil
+        PC.btnAll.BackgroundColor3 = T.accent
+        PC.btnAll.TextColor3 = T.bg
+        PC.btnSel.BackgroundColor3 = T.panel2
+        PC.btnSel.TextColor3 = T.text
+        PC.btnSel.Text = "SELECT"
+        PC.refreshList()
+    end)
+
+    PC.btnSel.MouseButton1Click:Connect(function()
+        cfg.useAll = false
+        PC.btnAll.BackgroundColor3 = T.panel2
+        PC.btnAll.TextColor3 = T.text
+        PC.btnSel.BackgroundColor3 = T.accent
+        PC.btnSel.TextColor3 = T.bg
+        if cfg.selected then
+            PC.btnSel.Text = cfg.selected.Name:sub(1, 10)
+        else
+            PC.btnSel.Text = "PICK"
+        end
+    end)
+
+    PC.btnCycle.MouseButton1Click:Connect(function()
+        PC.refreshPlayers()
+        if #PC.players == 0 then return end
+        PC.playerIndex = PC.playerIndex % #PC.players + 1
+        local p = PC.players[PC.playerIndex]
+        if p then
+            PC.teleportTo(p)
+            PC.statTgt.Text = "-> " .. p.Name
+        end
+    end)
+
+    PC.btnBg.MouseButton1Click:Connect(function()
+        cfg.bgEnabled = not cfg.bgEnabled
+        if cfg.bgEnabled then
+            PC.btnBg.BackgroundColor3 = T.accent
+            PC.btnBg.TextColor3 = T.bg
+            PC.btnBg.Text = "BACKGLUE: ON"
+            PC.bgStart()
+            toast("BackGlue ON", T.ok)
+        else
+            PC.btnBg.BackgroundColor3 = T.panel2
+            PC.btnBg.TextColor3 = T.text
+            PC.btnBg.Text = "BACKGLUE: OFF"
+            PC.bgStop()
+            toast("BackGlue OFF", T.warn)
+        end
+    end)
+
+    PC.btnBgCam.MouseButton1Click:Connect(function()
+        cfg.bgLockCamera = not cfg.bgLockCamera
+        if cfg.bgLockCamera then
+            PC.btnBgCam.BackgroundColor3 = T.accent
+            PC.btnBgCam.TextColor3 = T.bg
+            PC.btnBgCam.Text = "GLUE LOCK CAMERA: ON"
+        else
+            PC.btnBgCam.BackgroundColor3 = T.panel2
+            PC.btnBgCam.TextColor3 = T.text
+            PC.btnBgCam.Text = "GLUE LOCK CAMERA: OFF"
+        end
+    end)
+
+    PC.btnBgTeam.MouseButton1Click:Connect(function()
+        cfg.bgIgnoreTeam = not cfg.bgIgnoreTeam
+        if cfg.bgIgnoreTeam then
+            PC.btnBgTeam.BackgroundColor3 = T.accent
+            PC.btnBgTeam.TextColor3 = T.bg
+            PC.btnBgTeam.Text = "GLUE IGNORE TEAM: ON"
+        else
+            PC.btnBgTeam.BackgroundColor3 = T.panel2
+            PC.btnBgTeam.TextColor3 = T.text
+            PC.btnBgTeam.Text = "GLUE IGNORE TEAM: OFF"
+        end
+    end)
+
+    PC.orb.MouseButton1Click:Connect(function()
+        PC.win.Visible = not PC.win.Visible
+    end)
+
+    PC.cls.MouseButton1Click:Connect(function()
+        PC.win.Visible = false
+    end)
+
+    UIS.InputBegan:Connect(function(input, gp)
+        if gp then return end
+        if PC.awaitingBind == "tele" then
+            cfg.teleKey = input.KeyCode
+            PC.btnKeyTele.Text = "TELE: " .. input.KeyCode.Name
+            PC.awaitingBind = nil
+            return
+        end
+        if PC.awaitingBind == "void" then
+            cfg.voidKey = input.KeyCode
+            PC.btnKeyVoid.Text = "VOID: " .. input.KeyCode.Name
+            PC.awaitingBind = nil
+            return
+        end
+        if PC.awaitingBind == "fly" then
+            cfg.flyKey = input.KeyCode
+            PC.btnKeyFly.Text = "FLY: " .. input.KeyCode.Name
+            PC.awaitingBind = nil
+            return
+        end
+        if PC.awaitingBind == "aim" then
+            cfg.aimKey = input.KeyCode
+            if PC.btnAimKey then PC.btnAimKey.Text = "KEY: " .. input.KeyCode.Name:sub(1, 3) end
+            PC.awaitingBind = nil
+            return
+        end
+        if PC.awaitingBind == "silentKey" then
+            cfg.silentKey = input.KeyCode
+            if PC.btnSilentKey then PC.btnSilentKey.Text = "KEY: " .. input.KeyCode.Name:sub(1, 3) end
+            PC.awaitingBind = nil
+            return
+        end
+        if input.KeyCode == cfg.teleKey then
+            PC.setTele(not cfg.teleEnabled)
+        elseif input.KeyCode == cfg.voidKey then
+            PC.setVoid(not cfg.voidEnabled)
+        elseif input.KeyCode == cfg.flyKey then
+            PC.setFly(not cfg.flyEnabled)
+        end
+    end)
+
+    PC.btnKeyTele.MouseButton1Click:Connect(function()
+        PC.awaitingBind = "tele"
+        PC.btnKeyTele.Text = "PRESS..."
+    end)
+
+    PC.btnKeyVoid.MouseButton1Click:Connect(function()
+        PC.awaitingBind = "void"
+        PC.btnKeyVoid.Text = "PRESS..."
+    end)
+
+    PC.btnKeyFly.MouseButton1Click:Connect(function()
+        PC.awaitingBind = "fly"
+        PC.btnKeyFly.Text = "PRESS..."
+    end)
+
+    Players.PlayerAdded:Connect(function(p)
+        PC.refreshList()
+        if cfg.espEnabled and p ~= LP then
+            p.CharacterAdded:Connect(function()
+                task.wait(0.5)
+                if cfg.espEnabled then PC.applyHighlight(p) end
+            end)
+        end
+    end)
+
+    Players.PlayerRemoving:Connect(function(p)
+        PC.clearHighlight(p)
+        PC.lastSeen[p] = nil
+        PC.lastVel[p] = nil
+        PC.refreshList()
+    end)
+
+    LP.CharacterAdded:Connect(function()
+        PC.bgLockedTarget = nil
+        PC.antiAimOrigin = nil
+        task.wait(0.5)
+        if cfg.noclip then PC.setNoclip(true) end
+        if cfg.rapidAttack then
+            local c = LP.Character
+            if c then
+                for _, t in ipairs(c:GetChildren()) do
+                    if t:IsA("Tool") then PC.hookToolRapidAttack(t) end
+                end
+            end
+        end
+        if cfg.flyEnabled then
+            task.wait(0.2)
+            PC.startFly()
+        end
+    end)
+
+    local function setupChar(char)
+        for _, child in ipairs(char:GetChildren()) do
+            if child:IsA("Tool") then
+                if PC.isMelee(child) then
+                    PC.hookToolRapidAttack(child)
+                    child.Activated:Connect(function()
+                        if not cfg.hitSound then return end
+                        local before = {}
+                        for _, p in ipairs(Players:GetPlayers()) do
+                            if p ~= LP then
+                                local pc = p.Character
+                                if pc then
+                                    local h = pc:FindFirstChildOfClass("Humanoid")
+                                    if h then before[p] = h.Health end
+                                end
+                            end
+                        end
+                        task.wait(0.08)
+                        for p, hp in pairs(before) do
+                            local pc = p.Character
+                            if pc then
+                                local h = pc:FindFirstChildOfClass("Humanoid")
+                                if h and h.Health < hp then
+                                    PC.hitSound:Play()
+                                    return
+                                end
+                            end
+                        end
+                    end)
+                end
+            end
+        end
+        char.ChildAdded:Connect(function(child)
+            if child:IsA("Tool") then setupChar(char) end
+        end)
+    end
+
+    if LP.Character then setupChar(LP.Character) end
+    LP.CharacterAdded:Connect(setupChar)
+
+    spawn(function()
+        while true do
+            local dt = task.wait(0.5)
+            if cfg.teleEnabled then
+                if cfg.useAll then
+                    if tick() - PC.lastCycle >= cfg.teleDelay then
+                        PC.lastCycle = tick()
+                        PC.refreshPlayers()
+                        if #PC.players > 0 then
+                            PC.playerIndex = PC.playerIndex % #PC.players + 1
+                            local p = PC.players[PC.playerIndex]
+                            if p then
+                                PC.teleportTo(p)
+                                PC.statTgt.Text = "-> " .. p.Name
+                            end
+                        end
+                    end
+                elseif cfg.selected and cfg.selected.Parent then
+                    if tick() - PC.lastTele >= cfg.teleDelay then
+                        PC.lastTele = tick()
+                        if PC.teleportTo(cfg.selected) then
+                            PC.statTgt.Text = "-> " .. cfg.selected.Name
+                        end
+                    end
+                end
+            end
+        end
+    end)
+
+    spawn(function()
+        local fps = 0
+        local frames = 0
+        local last = tick()
+        while true do
+            local dt = task.wait(1)
+            frames = frames + 1
+            if tick() - last >= 1 then
+                fps = frames
+                frames = 0
+                last = tick()
+                PC.fpsText.Text = "FPS: " .. fps
+                local ok, ping = pcall(function()
+                    return Stats.Network.ServerStatsItem["Data Ping"]:GetValue()
+                end)
+                if ok and ping then
+                    PC.pingText.Text = "PING: " .. math.floor(ping) .. "ms"
+                end
+            end
+        end
+    end)
+
+    spawn(function()
+        while true do
+            task.wait(0.1)
+            PC.rainbowHue = (PC.rainbowHue + 0.01) % 1
+            if cfg.espEnabled and cfg.espColor == PC.RAINBOW_IDX then
+                PC.refreshColors()
+            end
+            if cfg.auraEnabled and cfg.auraColor == PC.RAINBOW_IDX then
+                local col = PC.curAuraColor()
+                if PC.auraHighlight then
+                    PC.auraHighlight.FillColor = col
+                    PC.auraHighlight.OutlineColor = col
+                end
+                if PC.auraLight then PC.auraLight.Color = col end
+            end
+        end
+    end)
+
+    spawn(function()
+        while true do
+            task.wait(0.25)
+            if cfg.fpsOverlay and cfg.combatTimer then
+                if PC.inCombat then
+                    local t = tick() - PC.combatStart
+                    PC.combatLabel.Text = string.format("FIGHT: %.1fs", t)
+                    PC.combatLabel.TextColor3 = Color3.fromRGB(255, 100, 100)
+                    if t > 8 then
+                        PC.inCombat = false
+                    end
+                else
+                    PC.combatLabel.Text = "FIGHT: --"
+                    PC.combatLabel.TextColor3 = Color3.fromRGB(180, 180, 180)
+                end
+            end
+        end
+    end)
+
+    spawn(function()
+        while true do
+            task.wait(1)
+            if cfg.voidTrack and cfg.suspicious then
+                for _, p in ipairs(Players:GetPlayers()) do
+                    if p ~= LP and PC.isSuspicious(p) then
+                        if tick() - PC.lastThreatToast > 3 then
+                            PC.lastThreatToast = tick()
+                            toast("Threat: " .. p.Name, T.warn)
+                        end
+                    end
+                end
+            end
+        end
+    end)
+
+    spawn(function()
+        while true do
+            task.wait(0.5)
+            local c = LP.Character
+            if c then
+                local h = c:FindFirstChildOfClass("Humanoid")
+                if h then
+                    local hp = h.Health
+                    if hp < PC.lastDamage then
+                        PC.inCombat = true
+                        PC.combatStart = tick()
+                    end
+                    PC.lastDamage = hp
+                end
+            end
+        end
+    end)
+
+    spawn(function()
+        local lastPos = {}
+        while true do
+            task.wait(0.05)
+            for _, p in ipairs(Players:GetPlayers()) do
+                if p ~= LP then
+                    local c = p.Character
+                    local hrp = c and c:FindFirstChild("HumanoidRootPart")
+                    if hrp then
+                        local prev = lastPos[p]
+                        if prev and (hrp.Position - prev).Magnitude > 150 then
+                            if cfg.suspicious then
+                                PC.lastSeen[p] = hrp.Position
+                            end
+                        end
+                        lastPos[p] = hrp.Position
+                    end
+                end
+            end
+        end
+    end)
+
+    spawn(function()
+        while true do
+            task.wait(0.5)
+            if cfg.cameraFollow then
+                local target = PC.camFollowTarget
+                if not target or not target.Parent then
+                    PC.camFollowTarget = PC.getCamNearestPlayer()
+                    target = PC.camFollowTarget
+                end
+                if target then
+                    local tc = target.Character
+                    local th = tc and tc:FindFirstChild("Head")
+                    if th then
+                        local cam = workspace.CurrentCamera
+                        cam.CameraType = Enum.CameraType.Scriptable
+                        local look = CFrame.new(cam.CFrame.Position, th.Position)
+                        cam.CFrame = cam.CFrame:Lerp(look, 0.15)
+                        local myHum = LP.Character and LP.Character:FindFirstChild("Humanoid")
+                        if myHum then
+                            myHum.AutoRotate = false
+                        end
+                    end
+                end
+            end
+        end
+    end)
+
+    toast("NEXUS loaded", T.ok)
+end
